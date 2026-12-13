@@ -1,3 +1,5 @@
+import { isSupabaseConfigured, supabase } from "./lib/supabase";
+
 export type PricingTab = "shifa" | "mansouraSaadah";
 
 export type ConfigBranch = {
@@ -36,13 +38,28 @@ export type ConfigCampaign = {
 export type SiteConfig = {
   version: 1;
   hero: {
+    badge: string;
     headline: string;
     accent: string;
     subheadline: string;
+    ctaLabel: string;
   };
   exclusiveBanner: {
     enabled: boolean;
+    badge: string;
+    kicker: string;
+    title: string;
     note: string;
+    branchesText: string;
+    ctaLabel: string;
+  };
+  pricingSection: {
+    eyebrow: string;
+    headline: string;
+    accent: string;
+    subheadline: string;
+    planCtaLabel: string;
+    modalTitle: string;
   };
   branches: ConfigBranch[];
   campaigns: Record<PricingTab, ConfigCampaign>;
@@ -109,14 +126,29 @@ const createUnifiedPlans = (prefix: string): ConfigPlan[] => [
 export const defaultSiteConfig: SiteConfig = {
   version: 1,
   hero: {
+    badge: "الوجهة الرياضية الأولى في الرياض",
     headline: "طريقك لحياة صحية",
     accent: "وليـاقة متكاملة.",
     subheadline:
       "كل ما تحتاجه لتبدأ وتستمر في رحلتك. تجهيزات احترافية، مرافق متكاملة، ومدربون معتمدون يساندونك في كل خطوة.",
+    ctaLabel: "احجز باقتك الآن",
   },
   exclusiveBanner: {
     enabled: true,
+    badge: "باقات عضوية مرنة",
+    kicker: "مركز صحتي الرياضي | MY HEALTH",
+    title: "أسعارنا متميزة.. ولياقتك تستحق الأفضل",
     note: "باقات اشتراك شاملة وموحدة في جميع فروعنا بأعلى تجهيز",
+    branchesText: "متاحة في جميع الفروع: الشفاء • المنصورة • السعادة",
+    ctaLabel: "احجز باقتك الآن",
+  },
+  pricingSection: {
+    eyebrow: "باقات العضوية",
+    headline: "اختر باقتك،",
+    accent: " وابدأ بقوة.",
+    subheadline: "باقات اشتراك موحدة في جميع فروعنا — اختر الفرع والباقة التي تناسب هدفك.",
+    planCtaLabel: "احجز الباقة الآن عبر واتساب",
+    modalTitle: "تأكيد الاشتراك وحجز الباقة",
   },
   branches: [
     {
@@ -174,6 +206,9 @@ export const defaultSiteConfig: SiteConfig = {
 const cloneDefaults = () =>
   JSON.parse(JSON.stringify(defaultSiteConfig)) as SiteConfig;
 
+const pickString = (value: unknown, fallback: string) =>
+  typeof value === "string" ? value : fallback;
+
 function normalizePlan(
   input: Partial<ConfigPlan>,
   fallback: ConfigPlan,
@@ -182,16 +217,15 @@ function normalizePlan(
     ...fallback,
     ...input,
     id: typeof input.id === "string" && input.id ? input.id : fallback.id,
-    name: typeof input.name === "string" ? input.name : fallback.name,
-    price: typeof input.price === "string" ? input.price : fallback.price,
-    freeDays:
-      typeof input.freeDays === "string" ? input.freeDays : fallback.freeDays,
-    freezeDays:
-      typeof input.freezeDays === "string"
-        ? input.freezeDays
-        : fallback.freezeDays,
+    name: pickString(input.name, fallback.name),
+    eyebrow: pickString(input.eyebrow, fallback.eyebrow),
+    price: pickString(input.price, fallback.price),
+    period: pickString(input.period, fallback.period),
+    freeDays: pickString(input.freeDays, fallback.freeDays),
+    freezeDays: pickString(input.freezeDays, fallback.freezeDays),
+    badge: typeof input.badge === "string" ? input.badge : fallback.badge,
     benefits: Array.isArray(input.benefits)
-      ? input.benefits
+      ? input.benefits.filter((b): b is string => typeof b === "string")
       : fallback.benefits,
   };
 }
@@ -204,23 +238,17 @@ function normalizeBranch(
     ...fallback,
     ...(input && typeof input === "object" ? input : {}),
     id: fallback.id,
-    name: typeof input?.name === "string" ? input.name : fallback.name,
-    englishName:
-      typeof input?.englishName === "string"
-        ? input.englishName
-        : fallback.englishName,
-    phone: typeof input?.phone === "string" ? input.phone : fallback.phone,
-    whatsappPhone:
-      typeof input?.whatsappPhone === "string"
-        ? input.whatsappPhone
-        : fallback.whatsappPhone,
-    hours: typeof input?.hours === "string" ? input.hours : fallback.hours,
-    friday: typeof input?.friday === "string" ? input.friday : fallback.friday,
-    mapUrl: typeof input?.mapUrl === "string" ? input.mapUrl : fallback.mapUrl,
+    name: pickString(input?.name, fallback.name),
+    englishName: pickString(input?.englishName, fallback.englishName),
+    phone: pickString(input?.phone, fallback.phone),
+    whatsappPhone: pickString(input?.whatsappPhone, fallback.whatsappPhone),
+    hours: pickString(input?.hours, fallback.hours),
+    friday: pickString(input?.friday, fallback.friday),
+    mapUrl: pickString(input?.mapUrl, fallback.mapUrl),
   };
 }
 
-function normalizeConfig(value: unknown): SiteConfig {
+export function normalizeConfig(value: unknown): SiteConfig {
   const fallback = cloneDefaults();
   if (!value || typeof value !== "object") return fallback;
   const input = value as Partial<SiteConfig>;
@@ -251,28 +279,55 @@ function normalizeConfig(value: unknown): SiteConfig {
   return {
     version: 1,
     hero: {
-      headline:
-        typeof input.hero?.headline === "string"
-          ? input.hero.headline
-          : fallback.hero.headline,
-      accent:
-        typeof input.hero?.accent === "string"
-          ? input.hero.accent
-          : fallback.hero.accent,
-      subheadline:
-        typeof input.hero?.subheadline === "string"
-          ? input.hero.subheadline
-          : fallback.hero.subheadline,
+      badge: pickString(input.hero?.badge, fallback.hero.badge),
+      headline: pickString(input.hero?.headline, fallback.hero.headline),
+      accent: pickString(input.hero?.accent, fallback.hero.accent),
+      subheadline: pickString(input.hero?.subheadline, fallback.hero.subheadline),
+      ctaLabel: pickString(input.hero?.ctaLabel, fallback.hero.ctaLabel),
     },
     exclusiveBanner: {
       enabled:
         typeof input.exclusiveBanner?.enabled === "boolean"
           ? input.exclusiveBanner.enabled
           : fallback.exclusiveBanner.enabled,
-      note:
-        typeof input.exclusiveBanner?.note === "string"
-          ? input.exclusiveBanner.note
-          : fallback.exclusiveBanner.note,
+      badge: pickString(input.exclusiveBanner?.badge, fallback.exclusiveBanner.badge),
+      kicker: pickString(input.exclusiveBanner?.kicker, fallback.exclusiveBanner.kicker),
+      title: pickString(input.exclusiveBanner?.title, fallback.exclusiveBanner.title),
+      note: pickString(input.exclusiveBanner?.note, fallback.exclusiveBanner.note),
+      branchesText: pickString(
+        input.exclusiveBanner?.branchesText,
+        fallback.exclusiveBanner.branchesText,
+      ),
+      ctaLabel: pickString(
+        input.exclusiveBanner?.ctaLabel,
+        fallback.exclusiveBanner.ctaLabel,
+      ),
+    },
+    pricingSection: {
+      eyebrow: pickString(
+        input.pricingSection?.eyebrow,
+        fallback.pricingSection.eyebrow,
+      ),
+      headline: pickString(
+        input.pricingSection?.headline,
+        fallback.pricingSection.headline,
+      ),
+      accent: pickString(
+        input.pricingSection?.accent,
+        fallback.pricingSection.accent,
+      ),
+      subheadline: pickString(
+        input.pricingSection?.subheadline,
+        fallback.pricingSection.subheadline,
+      ),
+      planCtaLabel: pickString(
+        input.pricingSection?.planCtaLabel,
+        fallback.pricingSection.planCtaLabel,
+      ),
+      modalTitle: pickString(
+        input.pricingSection?.modalTitle,
+        fallback.pricingSection.modalTitle,
+      ),
     },
     branches,
     campaigns,
@@ -296,10 +351,52 @@ export function saveSiteConfig(config: SiteConfig) {
     JSON.stringify(normalized),
   );
   window.dispatchEvent(new CustomEvent(SITE_CONFIG_UPDATED_EVENT));
+  return normalized;
 }
 
 export function resetSiteConfig() {
   const defaults = cloneDefaults();
   saveSiteConfig(defaults);
   return defaults;
+}
+
+export async function fetchRemoteSiteConfig(): Promise<SiteConfig | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const { data, error } = await supabase
+      .from("site_settings")
+      .select("config")
+      .eq("id", "main")
+      .maybeSingle();
+    if (error || !data?.config) return null;
+    return normalizeConfig(data.config);
+  } catch {
+    return null;
+  }
+}
+
+export async function syncSiteConfigToSupabase(
+  config: SiteConfig,
+): Promise<{ synced: boolean; reason?: string }> {
+  if (!isSupabaseConfigured()) {
+    return { synced: false, reason: "not_configured" };
+  }
+  const normalized = normalizeConfig(config);
+  try {
+    const { error } = await supabase
+      .from("site_settings")
+      .upsert(
+        { id: "main", config: normalized },
+        { onConflict: "id" },
+      );
+    if (error) {
+      return { synced: false, reason: error.message };
+    }
+    return { synced: true };
+  } catch (err) {
+    return {
+      synced: false,
+      reason: err instanceof Error ? err.message : "unknown_error",
+    };
+  }
 }

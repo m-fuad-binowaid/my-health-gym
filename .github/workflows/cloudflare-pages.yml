@@ -1,0 +1,47 @@
+name: Deploy My Health Gym to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build for Cloudflare Pages
+        run: pnpm --filter @workspace/my-health-gym run build:cf
+        env:
+          NODE_ENV: production
+          CF_PAGES: "1"
+          BASE_PATH: /
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://jxymyezzkspdbcmstkhp.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp4eW15ZXp6a3NwZGJjbXN0a2hwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0MTkyNTQsImV4cCI6MjEwNDk5NTI1NH0.j5mW5i1tIZCL-UCNnC_B6mhmkznKd7hknEESrnDlP84' }}
+
+      - name: Publish to Cloudflare Pages (Legacy Pages Workflow)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy artifacts/my-health-gym/dist/public --project-name=my-health-gym
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}

@@ -31,7 +31,9 @@ import weightsImage from "@assets/IMG_8997_1788483814732.jpeg";
 import groupImage from "@assets/IMG_8998_1788483814732.jpeg";
 import logoImage from "@assets/my-health-logo.png";
 import {
+  fetchRemoteSiteConfig,
   loadSiteConfig,
+  saveSiteConfig,
   SITE_CONFIG_UPDATED_EVENT,
   type SiteConfig,
 } from "./siteConfig";
@@ -261,7 +263,16 @@ function App() {
     window.addEventListener("storage", refreshConfig);
     window.addEventListener(SITE_CONFIG_UPDATED_EVENT, refreshConfig);
 
+    let cancelled = false;
+    fetchRemoteSiteConfig().then((remoteConfig) => {
+      if (!cancelled && remoteConfig) {
+        setSiteConfig(remoteConfig);
+        saveSiteConfig(remoteConfig);
+      }
+    });
+
     return () => {
+      cancelled = true;
       window.removeEventListener("storage", refreshConfig);
       window.removeEventListener(SITE_CONFIG_UPDATED_EVENT, refreshConfig);
     };
@@ -548,7 +559,7 @@ function App() {
             <div className="hero-copy">
               <div className="eyebrow eyebrow-lime">
                 <span className="eyebrow-dot" />
-                الوجهة الرياضية الأولى في الرياض
+                {siteConfig.hero.badge}
               </div>
               <h1>
                 {siteConfig.hero.headline}
@@ -560,7 +571,7 @@ function App() {
                   className="button button-lime button-large"
                   onClick={openActiveBranchCampaignModal}
                 >
-                  احجز باقتك الآن
+                  {siteConfig.hero.ctaLabel}
                   <ArrowLeft size={19} />
                 </button>
                 <button
@@ -716,25 +727,25 @@ function App() {
                 </div>
                 <div className="campaign-banner-copy">
                   <span className="campaign-kicker">
-                    مركز صحتي الرياضي | MY HEALTH
+                    {siteConfig.exclusiveBanner.kicker}
                   </span>
                   <strong>
-                    أسعارنا متميزة.. ولياقتك تستحق الأفضل
+                    {siteConfig.exclusiveBanner.title}
                   </strong>
                   <span>{siteConfig.exclusiveBanner.note}</span>
                 </div>
                 <div className="campaign-banner-side">
                   <span className="campaign-badge">
                     <Sparkles size={14} />
-                    باقات عضوية مرنة
+                    {siteConfig.exclusiveBanner.badge}
                   </span>
-                  <small>متاحة في جميع الفروع: الشفاء • المنصورة • السعادة</small>
+                  <small>{siteConfig.exclusiveBanner.branchesText}</small>
                   <button
                     type="button"
                     className="campaign-banner-button"
                     onClick={() => openCampaignModal(featuredCampaignPlan)}
                   >
-                    احجز باقتك الآن
+                    {siteConfig.exclusiveBanner.ctaLabel}
                     <ArrowLeft size={15} />
                   </button>
                 </div>
@@ -742,12 +753,12 @@ function App() {
             )}
 
             <div className="section-heading centered-heading">
-              <div className="eyebrow">باقات العضوية</div>
+              <div className="eyebrow">{siteConfig.pricingSection.eyebrow}</div>
               <h2>
-                اختر باقتك،
-                <span> وابدأ بقوة.</span>
+                {siteConfig.pricingSection.headline}
+                <span>{siteConfig.pricingSection.accent}</span>
               </h2>
-              <p>باقات اشتراك موحدة في جميع فروعنا — اختر الفرع والباقة التي تناسب هدفك.</p>
+              <p>{siteConfig.pricingSection.subheadline}</p>
               {isSupabaseLive && (
                 <div className="live-db-pill">
                   <span className="live-db-dot" />
@@ -845,7 +856,7 @@ function App() {
                       className="button button-lime plan-button campaign-plan-button"
                       onClick={() => openCampaignModal(plan)}
                     >
-                      احجز الباقة الآن عبر واتساب
+                      {siteConfig.pricingSection.planCtaLabel}
                       <MessageCircle size={17} />
                     </button>
                   </article>
@@ -1115,7 +1126,7 @@ function App() {
                   <span className="eyebrow-dot" />
                   بياناتك محفوظة حتى تنتقل لواتساب
                 </span>
-                <h2 id="membership-modal-title">تأكيد الاشتراك وحجز الباقة</h2>
+                <h2 id="membership-modal-title">{siteConfig.pricingSection.modalTitle}</h2>
                 <p id="membership-modal-description">
                   {selectedPlan.name} — {selectedPlan.price} ريال
                   <span> • {selectedBookingBranch.name}</span>

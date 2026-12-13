@@ -67,3 +67,33 @@ SELECT * FROM (VALUES
   ('سنة', 2000.00, '', 'mansouraSaadah', true)
 ) AS v(title, price, image, category, active)
 WHERE NOT EXISTS (SELECT 1 FROM public.items LIMIT 1);
+
+-- 8. Site-wide Settings Table (`site_settings`) for Live Admin Sync
+CREATE TABLE IF NOT EXISTS public.site_settings (
+  id TEXT PRIMARY KEY,
+  config JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public read site_settings" ON public.site_settings;
+CREATE POLICY "Allow public read site_settings"
+  ON public.site_settings
+  FOR SELECT
+  TO public
+  USING (true);
+
+DROP POLICY IF EXISTS "Allow authenticated write site_settings" ON public.site_settings;
+CREATE POLICY "Allow authenticated write site_settings"
+  ON public.site_settings
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+DROP TRIGGER IF EXISTS on_site_settings_updated ON public.site_settings;
+CREATE TRIGGER on_site_settings_updated
+  BEFORE UPDATE ON public.site_settings
+  FOR EACH ROW
+  EXECUTE FUNCTION public.handle_updated_at();

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm --filter @workspace/my-health-gym run dev",
     "build": "pnpm --filter @workspace/my-health-gym run build",
+    "build:cf": "pnpm --filter @workspace/my-health-gym run build:cf",
     "preview": "pnpm --filter @workspace/my-health-gym run serve",
     "typecheck": "pnpm --filter @workspace/my-health-gym run typecheck",
     "build:all": "pnpm run typecheck:all && pnpm -r --if-present run build",
