@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { User } from "@supabase/supabase-js";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -8,16 +7,9 @@ import {
   Building2,
   Check,
   ChevronLeft,
-  Cloud,
-  Copy,
-  Database,
-  Download,
-  Edit3,
   ExternalLink,
   Eye,
   EyeOff,
-  Filter,
-  Layers,
   LayoutTemplate,
   LockKeyhole,
   LogOut,
@@ -29,51 +21,37 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 
 import {
   defaultSiteConfig,
-  fetchRemoteSiteConfig,
+  fetchKvSiteConfig,
   loadSiteConfig,
-  normalizeConfig,
   resetSiteConfig,
+  saveKvSiteConfig,
   saveSiteConfig,
-  syncSiteConfigToSupabase,
+  verifyAdminPinOnServer,
   type ConfigBranch,
   type ConfigPlan,
   type PricingTab,
   type SiteConfig,
 } from "./siteConfig";
-import {
-  isSupabaseConfigured,
-  supabase,
-  type Item,
-  type NewItem,
-} from "./lib/supabase";
 import "./admin.css";
 
-type AdminSection = "packages" | "appearance" | "branches" | "cloud";
+const ADMIN_PIN = "1234";
+const ADMIN_SESSION_KEY = "my-health-gym:admin-unlocked";
+const ADMIN_PIN_SESSION_KEY = "my-health-gym:admin-pin";
+
+type AdminSection = "packages" | "appearance" | "branches";
 
 type AdminNotice = {
   tone: "success" | "error" | "info";
   message: string;
 } | null;
-
-const SCHEMA_SQL_SNIPPET = `-- تشغيل هذا الكود في Supabase Dashboard -> SQL Editor
-CREATE TABLE IF NOT EXISTS public.site_settings (
-  id TEXT PRIMARY KEY,
-  config JSONB NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
-);
-ALTER TABLE public.site_settings ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow public read site_settings" ON public.site_settings FOR SELECT TO public USING (true);
-CREATE POLICY "Allow authenticated write site_settings" ON public.site_settings FOR ALL TO authenticated USING (true) WITH CHECK (true);`;
 
 function cloneConfig(config: SiteConfig): SiteConfig {
   return JSON.parse(JSON.stringify(config)) as SiteConfig;
@@ -183,77 +161,51 @@ function Toggle({
 }
 
 // ============================================================================
-// 1. Supabase Authentication Screen
+// 1. Local PIN Lock Screen
 // ============================================================================
-function SupabaseAuthLock({
-  onAuthenticated,
-}: {
-  onAuthenticated: (user: User) => void;
-}) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSignUp, setIsSignUp] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+function normalizePasswordInput(value: string) {
+  return value
+    .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0));
+}
+
+function PinLock({ onUnlock }: { onUnlock: (pin: string) => void }) {
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+  const [showPin, setShowPin] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setError(null);
-    setMessage(null);
-
-    if (!email.trim() || !password) {
-      setError("يرجى إدخال البريد الإلكتروني وكلمة المرور.");
+    const cleanedPassword = normalizePasswordInput(pin).trim();
+    if (!cleanedPassword) {
+      setError("يرجى إدخال كلمة المرور.");
       return;
     }
 
-    if (!isSupabaseConfigured()) {
-      setError("إعدادات Supabase غير مكتملة في ملف البيئة (.env).");
-      return;
-    }
+    setChecking(true);
+    const serverCheck = await verifyAdminPinOnServer(cleanedPassword);
+    setChecking(false);
 
-    setLoading(true);
-
-    try {
-      if (isSignUp) {
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-        });
-        if (signUpError) throw signUpError;
-
-        if (data.user) {
-          if (data.session) {
-            onAuthenticated(data.user);
-          } else {
-            setMessage(
-              "تم إنشاء الحساب! تحقق من بريدك الإلكتروني لتأكيد التسجيل قبل الدخول.",
-            );
-          }
-        }
-      } else {
-        const { data, error: signInError } =
-          await supabase.auth.signInWithPassword({
-            email: email.trim(),
-            password,
-          });
-        if (signInError) throw signInError;
-        if (data.user) onAuthenticated(data.user);
+    if (serverCheck.available) {
+      if (serverCheck.valid) {
+        setError("");
+        onUnlock(cleanedPassword);
+        return;
       }
-    } catch (err: unknown) {
-      const errorMessage =
-        err instanceof Error
-          ? err.message === "Invalid login credentials"
-            ? "البريد الإلكتروني أو كلمة المرور غير صحيحة."
-            : err.message === "User already registered"
-              ? "هذا البريد مسجل بالفعل. يمكنك تسجيل الدخول مباشرة."
-              : err.message
-          : "حدث خطأ أثناء تسجيل الدخول.";
-      setError(errorMessage);
-    } finally {
-      setLoading(false);
+      setError("كلمة المرور غير صحيحة. حاول مرة أخرى.");
+      setPin("");
+      return;
     }
+
+    if (cleanedPassword === ADMIN_PIN) {
+      setError("");
+      onUnlock(cleanedPassword);
+      return;
+    }
+
+    setError("كلمة المرور غير صحيحة. حاول مرة أخرى.");
+    setPin("");
   };
 
   return (
@@ -271,48 +223,35 @@ function SupabaseAuthLock({
           </div>
         </div>
         <p className="admin-lock-subtitle">
-          سجّل الدخول لإدارة الأسعار، الباقات، البانر الترويجي، وأرقام التواصل
-          والفروع بسهولة.
+          أدخل كلمة المرور للوصول إلى تعديل الأسعار، أسماء الباقات والعروض،
+          البانر الترويجي، وبيانات الفروع.
         </p>
 
         <form onSubmit={handleSubmit} className="admin-auth-form">
           <label className="admin-auth-label">
-            <span>البريد الإلكتروني</span>
-            <input
-              data-testid="input-admin-email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@myhealthsa.com"
-              dir="ltr"
-            />
-          </label>
-
-          <label className="admin-auth-label">
             <span>كلمة المرور</span>
             <div className="admin-auth-password-wrap">
               <input
-                data-testid="input-admin-password"
-                type={showPassword ? "text" : "password"}
-                required
-                autoComplete={isSignUp ? "new-password" : "current-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                data-testid="input-admin-pin"
+                type={showPin ? "text" : "password"}
+                autoComplete="current-password"
+                autoFocus
+                value={pin}
+                onChange={(e) => {
+                  setPin(normalizePasswordInput(e.target.value));
+                  if (error) setError("");
+                }}
                 placeholder="••••••••"
                 dir="ltr"
               />
               <button
                 type="button"
-                data-testid="button-toggle-password"
+                data-testid="button-toggle-pin"
                 className="admin-eye-button"
-                onClick={() => setShowPassword((visible) => !visible)}
-                aria-label={
-                  showPassword ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"
-                }
+                onClick={() => setShowPin((visible) => !visible)}
+                aria-label={showPin ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
               >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                {showPin ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
           </label>
@@ -324,28 +263,16 @@ function SupabaseAuthLock({
             </div>
           )}
 
-          {message && (
-            <div className="admin-field-success" role="status">
-              <Check size={16} />
-              <span>{message}</span>
-            </div>
-          )}
-
           <button
             type="submit"
-            disabled={loading}
-            data-testid="button-submit-auth"
+            disabled={checking}
+            data-testid="button-submit-pin"
             className="admin-primary-button admin-lock-submit"
           >
-            {loading ? (
+            {checking ? (
               <>
                 <RefreshCw size={17} className="admin-spin" />
                 جاري التحقق...
-              </>
-            ) : isSignUp ? (
-              <>
-                إنشاء حساب مسؤول جديد
-                <ChevronLeft size={18} />
               </>
             ) : (
               <>
@@ -354,28 +281,12 @@ function SupabaseAuthLock({
               </>
             )}
           </button>
-
-          <div className="admin-auth-switch">
-            <button
-              type="button"
-              className="admin-text-link"
-              onClick={() => {
-                setIsSignUp((prev) => !prev);
-                setError(null);
-                setMessage(null);
-              }}
-            >
-              {isSignUp
-                ? "لديك حساب بالفعل؟ تسجيل الدخول"
-                : "أول مرة تستخدم اللوحة؟ إنشاء حساب جديد"}
-            </button>
-          </div>
         </form>
 
         <div className="admin-lock-footer">
           <span className="admin-lock-hint">
             <ShieldCheck size={14} />
-            حماية عبر Supabase Auth
+            دخول محمي بكلمة مرور الإدارة
           </span>
           <a href="/" className="admin-back-site-link">
             العودة للموقع
@@ -580,659 +491,14 @@ function PlanEditorCard({
 }
 
 // ============================================================================
-// 3. Supabase Live Items CRUD Component
-// ============================================================================
-function SupabaseItemsManager({
-  setNotice,
-}: {
-  setNotice: (n: AdminNotice) => void;
-}) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [tableMissing, setTableMissing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<
-    "all" | "active" | "inactive"
-  >("all");
-
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<Item | null>(null);
-  const [deletingItem, setDeletingItem] = useState<Item | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const [newItem, setNewItem] = useState<NewItem>({
-    title: "",
-    price: 850,
-    category: "shifa",
-    image: "",
-    active: true,
-  });
-
-  const loadItems = useCallback(async () => {
-    setLoading(true);
-    setTableMissing(false);
-    try {
-      const { data, error } = await supabase
-        .from("items")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (error) {
-        if (error.code === "PGRST205" || error.message.includes("public.items")) {
-          setTableMissing(true);
-          setItems([]);
-          return;
-        }
-        throw error;
-      }
-      setItems(data || []);
-    } catch (err: unknown) {
-      setNotice({
-        tone: "error",
-        message:
-          err instanceof Error
-            ? err.message
-            : "فشل تحميل البيانات من Supabase.",
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [setNotice]);
-
-  useEffect(() => {
-    loadItems();
-  }, [loadItems]);
-
-  const handleAddItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newItem.title.trim() || newItem.price <= 0) {
-      setNotice({
-        tone: "error",
-        message: "يرجى إدخال عنوان وسعر صالح للباقة.",
-      });
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const { error } = await supabase.from("items").insert([
-        {
-          title: newItem.title.trim(),
-          price: Number(newItem.price),
-          category: newItem.category,
-          image: newItem.image?.trim() || "",
-          active: newItem.active ?? true,
-        },
-      ]);
-
-      if (error) throw error;
-
-      setNotice({
-        tone: "success",
-        message: `تمت إضافة باقة "${newItem.title}" في Supabase بنجاح.`,
-      });
-      setIsAddModalOpen(false);
-      setNewItem({
-        title: "",
-        price: 850,
-        category: "shifa",
-        image: "",
-        active: true,
-      });
-      loadItems();
-    } catch (err: unknown) {
-      setNotice({
-        tone: "error",
-        message:
-          err instanceof Error ? err.message : "حدث خطأ أثناء إضافة العنصر.",
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleUpdateItem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingItem) return;
-
-    setSubmitting(true);
-    try {
-      const { error } = await supabase
-        .from("items")
-        .update({
-          title: editingItem.title.trim(),
-          price: Number(editingItem.price),
-          category: editingItem.category,
-          image: editingItem.image?.trim() || "",
-          active: editingItem.active,
-        })
-        .eq("id", editingItem.id);
-
-      if (error) throw error;
-
-      setNotice({
-        tone: "success",
-        message: `تم تحديث "${editingItem.title}" بنجاح.`,
-      });
-      setEditingItem(null);
-      loadItems();
-    } catch (err: unknown) {
-      setNotice({
-        tone: "error",
-        message: err instanceof Error ? err.message : "حدث خطأ أثناء التحديث.",
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDeleteItem = async () => {
-    if (!deletingItem) return;
-    setSubmitting(true);
-
-    try {
-      const { error } = await supabase
-        .from("items")
-        .delete()
-        .eq("id", deletingItem.id);
-      if (error) throw error;
-
-      setNotice({
-        tone: "success",
-        message: `تم حذف "${deletingItem.title}" بنجاح.`,
-      });
-      setDeletingItem(null);
-      loadItems();
-    } catch (err: unknown) {
-      setNotice({
-        tone: "error",
-        message: err instanceof Error ? err.message : "حدث خطأ أثناء الحذف.",
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleToggleActive = async (item: Item) => {
-    const updatedStatus = !item.active;
-    setItems((prev) =>
-      prev.map((i) => (i.id === item.id ? { ...i, active: updatedStatus } : i)),
-    );
-
-    try {
-      const { error } = await supabase
-        .from("items")
-        .update({ active: updatedStatus })
-        .eq("id", item.id);
-      if (error) throw error;
-      setNotice({
-        tone: "success",
-        message: `تم ${updatedStatus ? "تفعيل" : "تعطيل"} "${item.title}".`,
-      });
-    } catch (err: unknown) {
-      setItems((prev) =>
-        prev.map((i) => (i.id === item.id ? { ...i, active: item.active } : i)),
-      );
-      setNotice({
-        tone: "error",
-        message:
-          err instanceof Error ? err.message : "فشل تعديل حالة الباقة.",
-      });
-    }
-  };
-
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      const matchesSearch = item.title
-        .toLowerCase()
-        .includes(searchQuery.toLowerCase());
-      const matchesCategory =
-        categoryFilter === "all" ||
-        item.category.toLowerCase() === categoryFilter.toLowerCase();
-      const matchesStatus =
-        statusFilter === "all"
-          ? true
-          : statusFilter === "active"
-            ? item.active
-            : !item.active;
-      return matchesSearch && matchesCategory && matchesStatus;
-    });
-  }, [items, searchQuery, categoryFilter, statusFilter]);
-
-  const categories = useMemo(
-    () => Array.from(new Set(items.map((i) => i.category))),
-    [items],
-  );
-
-  if (tableMissing) {
-    return (
-      <div className="admin-empty-callout">
-        <Database size={28} />
-        <div>
-          <h4>جدول الباقات المباشر (`public.items`) غير مُنشأ بعد في Supabase</h4>
-          <p>
-            يعمل الموقع حالياً بالباقات والإعدادات الأساسية بنجاح. إذا أردت
-            إدارة جدول باقات منفصل في قاعدة البيانات، نفّذ ملف{" "}
-            <code>supabase/schema.sql</code> في Supabase SQL Editor ثم اضغط تحديث.
-          </p>
-          <button
-            type="button"
-            className="admin-secondary-button"
-            onClick={loadItems}
-          >
-            <RefreshCw size={15} />
-            إعادة التحقق
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="admin-supabase-manager">
-      <div className="admin-toolbar">
-        <div className="admin-toolbar-search">
-          <Search size={17} />
-          <input
-            type="text"
-            placeholder="بحث عن باقة..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="admin-clear-search"
-              onClick={() => setSearchQuery("")}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-
-        <div className="admin-toolbar-filters">
-          <div className="admin-select-wrapper">
-            <Filter size={15} />
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              aria-label="تصفية حسب الفئة"
-            >
-              <option value="all">جميع الفئات</option>
-              <option value="shifa">فرع الشفاء</option>
-              <option value="mansouraSaadah">المنصورة والسعادة</option>
-              {categories
-                .filter((c) => c !== "shifa" && c !== "mansouraSaadah")
-                .map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="admin-select-wrapper">
-            <select
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as "all" | "active" | "inactive")
-              }
-              aria-label="تصفية حسب الحالة"
-            >
-              <option value="all">كل الحالات</option>
-              <option value="active">النشطة فقط</option>
-              <option value="inactive">المعطلة فقط</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            className="admin-secondary-button"
-            onClick={loadItems}
-          >
-            <RefreshCw size={15} className={loading ? "admin-spin" : ""} />
-            تحديث
-          </button>
-
-          <button
-            type="button"
-            data-testid="button-open-add-item"
-            className="admin-primary-button"
-            onClick={() => setIsAddModalOpen(true)}
-          >
-            <Plus size={16} />
-            إضافة باقة
-          </button>
-        </div>
-      </div>
-
-      <div className="admin-table-container">
-        {loading ? (
-          <div className="admin-table-empty">
-            <RefreshCw size={26} className="admin-spin" />
-            <p>جاري تحميل الباقات من Supabase...</p>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="admin-table-empty">
-            <Layers size={34} />
-            <p>لا توجد عناصر مسجلة مطابقة للتصفية الحالية.</p>
-          </div>
-        ) : (
-          <table className="admin-items-table">
-            <thead>
-              <tr>
-                <th>العنوان</th>
-                <th>الفئة</th>
-                <th>السعر</th>
-                <th>الحالة</th>
-                <th>الإجراءات</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredItems.map((item) => (
-                <tr key={item.id} className={!item.active ? "row-inactive" : ""}>
-                  <td className="cell-title">
-                    <strong>{item.title}</strong>
-                  </td>
-                  <td>
-                    <span className="admin-category-badge">
-                      {item.category === "shifa"
-                        ? "فرع الشفاء"
-                        : item.category === "mansouraSaadah"
-                          ? "المنصورة والسعادة"
-                          : item.category}
-                    </span>
-                  </td>
-                  <td className="cell-price">
-                    <strong>{item.price}</strong>
-                    <small> ر.س</small>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className={`admin-status-pill ${item.active ? "active" : "inactive"}`}
-                      onClick={() => handleToggleActive(item)}
-                    >
-                      <span className="admin-status-dot" />
-                      {item.active ? "نشط" : "معطل"}
-                    </button>
-                  </td>
-                  <td className="cell-actions">
-                    <button
-                      type="button"
-                      className="admin-action-btn edit"
-                      onClick={() => setEditingItem({ ...item })}
-                    >
-                      <Edit3 size={14} />
-                      تعديل
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-action-btn delete"
-                      onClick={() => setDeletingItem(item)}
-                    >
-                      <Trash2 size={14} />
-                      حذف
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-
-      {isAddModalOpen && (
-        <div
-          className="admin-modal-backdrop"
-          onClick={() => setIsAddModalOpen(false)}
-        >
-          <div
-            className="admin-modal-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="admin-modal-header">
-              <h3>
-                <Plus size={18} />
-                إضافة باقة في Supabase
-              </h3>
-              <button
-                type="button"
-                className="admin-mini-btn"
-                onClick={() => setIsAddModalOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <form onSubmit={handleAddItem} className="admin-modal-form">
-              <Field
-                label="اسم الباقة"
-                value={newItem.title}
-                onChange={(val) => setNewItem({ ...newItem, title: val })}
-                placeholder="مثال: 6 شهور"
-                testId="input-new-item-title"
-              />
-              <div className="admin-settings-grid">
-                <Field
-                  label="السعر"
-                  value={String(newItem.price)}
-                  onChange={(val) =>
-                    setNewItem({ ...newItem, price: Number(val) || 0 })
-                  }
-                  inputMode="numeric"
-                  type="number"
-                  suffix="ر.س"
-                  dir="ltr"
-                  testId="input-new-item-price"
-                />
-                <label className="admin-field">
-                  <span className="admin-field-label">الفئة</span>
-                  <select
-                    value={newItem.category}
-                    onChange={(e) =>
-                      setNewItem({ ...newItem, category: e.target.value })
-                    }
-                    className="admin-select"
-                  >
-                    <option value="shifa">فرع الشفاء (shifa)</option>
-                    <option value="mansouraSaadah">
-                      المنصورة والسعادة (mansouraSaadah)
-                    </option>
-                    <option value="general">عام لجميع الفروع</option>
-                  </select>
-                </label>
-              </div>
-              <div className="admin-modal-toggle">
-                <Toggle
-                  checked={Boolean(newItem.active)}
-                  onChange={(checked) =>
-                    setNewItem({ ...newItem, active: checked })
-                  }
-                  label="تفعيل الباقة فوراً"
-                  testId="toggle-new-item-active"
-                />
-              </div>
-              <div className="admin-modal-footer">
-                <button
-                  type="button"
-                  className="admin-secondary-button"
-                  onClick={() => setIsAddModalOpen(false)}
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="admin-primary-button"
-                >
-                  {submitting ? "جاري الحفظ..." : "حفظ الباقة"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {editingItem && (
-        <div
-          className="admin-modal-backdrop"
-          onClick={() => setEditingItem(null)}
-        >
-          <div
-            className="admin-modal-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="admin-modal-header">
-              <h3>
-                <Edit3 size={18} />
-                تعديل: {editingItem.title}
-              </h3>
-              <button
-                type="button"
-                className="admin-mini-btn"
-                onClick={() => setEditingItem(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <form onSubmit={handleUpdateItem} className="admin-modal-form">
-              <Field
-                label="اسم الباقة"
-                value={editingItem.title}
-                onChange={(val) =>
-                  setEditingItem({ ...editingItem, title: val })
-                }
-                testId="input-edit-item-title"
-              />
-              <div className="admin-settings-grid">
-                <Field
-                  label="السعر"
-                  value={String(editingItem.price)}
-                  onChange={(val) =>
-                    setEditingItem({
-                      ...editingItem,
-                      price: Number(val) || 0,
-                    })
-                  }
-                  inputMode="numeric"
-                  type="number"
-                  suffix="ر.س"
-                  dir="ltr"
-                  testId="input-edit-item-price"
-                />
-                <label className="admin-field">
-                  <span className="admin-field-label">الفئة</span>
-                  <select
-                    value={editingItem.category}
-                    onChange={(e) =>
-                      setEditingItem({
-                        ...editingItem,
-                        category: e.target.value,
-                      })
-                    }
-                    className="admin-select"
-                  >
-                    <option value="shifa">فرع الشفاء (shifa)</option>
-                    <option value="mansouraSaadah">
-                      المنصورة والسعادة (mansouraSaadah)
-                    </option>
-                    <option value="general">عام لجميع الفروع</option>
-                  </select>
-                </label>
-              </div>
-              <div className="admin-modal-toggle">
-                <Toggle
-                  checked={editingItem.active}
-                  onChange={(checked) =>
-                    setEditingItem({ ...editingItem, active: checked })
-                  }
-                  label="الباقة مفعلة في الموقع"
-                  testId="toggle-edit-item-active"
-                />
-              </div>
-              <div className="admin-modal-footer">
-                <button
-                  type="button"
-                  className="admin-secondary-button"
-                  onClick={() => setEditingItem(null)}
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="admin-primary-button"
-                >
-                  {submitting ? "جاري التحديث..." : "حفظ التعديلات"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {deletingItem && (
-        <div
-          className="admin-modal-backdrop"
-          onClick={() => setDeletingItem(null)}
-        >
-          <div
-            className="admin-modal-card admin-modal-danger"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="admin-modal-header">
-              <h3>
-                <AlertCircle size={18} />
-                تأكيد حذف الباقة
-              </h3>
-              <button
-                type="button"
-                className="admin-mini-btn"
-                onClick={() => setDeletingItem(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="admin-modal-body">
-              <p>
-                هل أنت متأكد من حذف <strong>"{deletingItem.title}"</strong> من
-                Supabase؟
-              </p>
-            </div>
-            <div className="admin-modal-footer">
-              <button
-                type="button"
-                className="admin-secondary-button"
-                onClick={() => setDeletingItem(null)}
-              >
-                إلغاء
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                className="admin-danger-button-solid"
-                onClick={handleDeleteItem}
-              >
-                {submitting ? "جاري الحذف..." : "نعم، احذف الباقة"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// 4. Main Admin Dashboard
+// 3. Main Admin Dashboard
 // ============================================================================
 function AdminDashboard({
-  user,
-  onSignOut,
+  adminPin,
+  onLock,
 }: {
-  user: User;
-  onSignOut: () => void;
+  adminPin: string;
+  onLock: () => void;
 }) {
   const [draft, setDraft] = useState<SiteConfig>(() => loadSiteConfig());
   const [savedSnapshot, setSavedSnapshot] = useState(() =>
@@ -1245,23 +511,26 @@ function AdminDashboard({
   );
   const [showLivePreview, setShowLivePreview] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [cloudSynced, setCloudSynced] = useState<boolean | null>(null);
+  const [kvStatus, setKvStatus] = useState<"checking" | "connected" | "local">(
+    "checking",
+  );
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [notice, setNotice] = useState<AdminNotice>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetchRemoteSiteConfig().then((remote) => {
+    fetchKvSiteConfig().then(({ configured, config }) => {
       if (cancelled) return;
-      if (remote) {
-        const serialized = JSON.stringify(remote);
-        setDraft(remote);
-        setSavedSnapshot(serialized);
-        saveSiteConfig(remote);
-        setCloudSynced(true);
+      if (configured) {
+        setKvStatus("connected");
+        if (config) {
+          const serialized = JSON.stringify(config);
+          setDraft(config);
+          setSavedSnapshot(serialized);
+          saveSiteConfig(config);
+        }
       } else {
-        setCloudSynced(false);
+        setKvStatus("local");
       }
     });
     return () => {
@@ -1419,22 +688,42 @@ function AdminDashboard({
     setDraft(normalized);
     setSavedSnapshot(JSON.stringify(normalized));
 
-    const cloudResult = await syncSiteConfigToSupabase(normalized);
+    const kvResult = await saveKvSiteConfig(normalized, adminPin);
     setSaving(false);
 
-    if (cloudResult.synced) {
-      setCloudSynced(true);
-      setNotice({
-        tone: "success",
-        message: "تم حفظ التعديلات ونشرها محلياً وسحابياً عبر Supabase بنجاح!",
-      });
-    } else {
+    if (kvResult.saved) {
+      setKvStatus("connected");
       setNotice({
         tone: "success",
         message:
-          "تم حفظ التعديلات وتطبيقها على الموقع فوراً! (ملاحظة: المزامنة السحابية تتطلب تفعيل جدول site_settings في تبويب قاعدة البيانات).",
+          "تم حفظ التعديلات ونشرها لجميع الزوار عبر Cloudflare KV بنجاح!",
       });
+      return;
     }
+
+    if (kvResult.reason === "UNAUTHORIZED") {
+      setNotice({
+        tone: "error",
+        message:
+          "تم الحفظ محلياً فقط، لكن رمز PIN غير مطابق للرمز المضبوط في Cloudflare (ADMIN_PIN). اقفل اللوحة وأعد الدخول.",
+      });
+      return;
+    }
+
+    if (kvResult.reason === "KV_NOT_BOUND") {
+      setKvStatus("local");
+      setNotice({
+        tone: "info",
+        message:
+          "تم الحفظ في متصفحك فقط لأن ربط KV (SITE_CONFIG_KV) غير مضاف بعد في إعدادات Cloudflare Pages.",
+      });
+      return;
+    }
+
+    setNotice({
+      tone: "success",
+      message: "تم حفظ التعديلات محلياً بنجاح!",
+    });
   };
 
   const handleDiscard = () => {
@@ -1446,66 +735,19 @@ function AdminDashboard({
   };
 
   const handleResetDefaults = async () => {
+    setSaving(true);
     const defaults = resetSiteConfig();
     setDraft(defaults);
     setSavedSnapshot(JSON.stringify(defaults));
     setConfirmResetOpen(false);
-    await syncSiteConfigToSupabase(defaults);
+    const kvResult = await saveKvSiteConfig(defaults, adminPin);
+    setSaving(false);
     setNotice({
       tone: "success",
-      message: "تمت استعادة الإعدادات الافتراضية للموقع بنجاح.",
+      message: kvResult.saved
+        ? "تمت استعادة الإعدادات الافتراضية وتحديثها لجميع الزوار في Cloudflare KV."
+        : "تمت استعادة الإعدادات الافتراضية محلياً بنجاح.",
     });
-  };
-
-  const handleExportConfig = () => {
-    const blob = new Blob([JSON.stringify(draft, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `my-health-config-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportConfig = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = normalizeConfig(JSON.parse(String(reader.result)));
-        setDraft(parsed);
-        setNotice({
-          tone: "info",
-          message:
-            "تم استيراد ملف الإعدادات بنجاح. راجع البيانات ثم اضغط حفظ ونشر.",
-        });
-      } catch {
-        setNotice({
-          tone: "error",
-          message: "ملف JSON غير صالح. تأكد من صحة الملف.",
-        });
-      }
-    };
-    reader.readAsText(file);
-    event.target.value = "";
-  };
-
-  const copySqlSnippet = async () => {
-    try {
-      await navigator.clipboard.writeText(SCHEMA_SQL_SNIPPET);
-      setNotice({
-        tone: "success",
-        message: "تم نسخ كود SQL! الصقه في Supabase SQL Editor ثم اضغط Run.",
-      });
-    } catch {
-      setNotice({
-        tone: "error",
-        message: "تعذّر النسخ التلقائي — يمكنك نسخ الكود من الصندوق يدوياً.",
-      });
-    }
   };
 
   const navItems: {
@@ -1532,12 +774,6 @@ function AdminDashboard({
       description: "أرقام الهاتف، الواتساب، المواعيد والخرائط",
       icon: Building2,
     },
-    {
-      id: "cloud",
-      label: "السحابة والنسخ",
-      description: "مزامنة Supabase، الاستيراد والتصدير",
-      icon: Cloud,
-    },
   ];
 
   return (
@@ -1551,27 +787,31 @@ function AdminDashboard({
             <small>ADMIN DASHBOARD</small>
           </div>
           <span
-            className={`admin-sync-badge ${cloudSynced ? "is-live" : ""}`}
-            title={
-              cloudSynced
-                ? "متصل بقاعدة بيانات Supabase السحابية"
-                : "الحفظ المحلي مفعّل"
-            }
+            className={`admin-sync-badge ${kvStatus === "connected" ? "is-live" : ""}`}
           >
             <span className="status-indicator-dot" />
-            {cloudSynced ? "مزامنة سحابية" : "حفظ محلي"}
+            {kvStatus === "connected"
+              ? "متصل بـ Cloudflare KV (عام للجميع)"
+              : kvStatus === "checking"
+                ? "جاري فحص Cloudflare KV..."
+                : "حفظ محلي (KV غير مربوط)"}
           </span>
         </div>
 
         <div className="admin-topbar-actions">
           <div className={`admin-save-state ${isDirty ? "is-dirty" : ""}`}>
             <span />
-            {isDirty ? "تعديلات غير منشورة" : "كل التغييرات منشورة"}
+            {isDirty ? "تعديلات غير منشورة" : "كل التغييرات محفوظة"}
           </div>
 
-          <span className="admin-user-pill" dir="ltr">
-            {user.email}
-          </span>
+          <button
+            type="button"
+            className="admin-quiet-button"
+            onClick={() => setConfirmResetOpen(true)}
+          >
+            <RotateCcw size={14} />
+            استعادة الافتراضي
+          </button>
 
           <a
             href="/"
@@ -1585,12 +825,12 @@ function AdminDashboard({
 
           <button
             type="button"
-            data-testid="button-signout-admin"
+            data-testid="button-lock-admin"
             className="admin-logout-button"
-            onClick={onSignOut}
+            onClick={onLock}
           >
             <LogOut size={15} />
-            خروج
+            قفل اللوحة
           </button>
         </div>
       </header>
@@ -1603,7 +843,7 @@ function AdminDashboard({
             <h1>لوحة التحكم</h1>
             <p>
               عدّل الأسعار، أسماء الباقات، البانر، وبيانات الفروع من مكان واحد
-              وبدون تعقيد.
+              بسرعة وبساطة.
             </p>
           </div>
 
@@ -1695,7 +935,6 @@ function AdminDashboard({
                 </div>
               </div>
 
-              {/* Branch Tab Selector */}
               <div className="admin-tab-row" role="tablist">
                 {(["shifa", "mansouraSaadah"] as PricingTab[]).map((tab) => {
                   const campaign = draft.campaigns[tab];
@@ -1715,7 +954,6 @@ function AdminDashboard({
                 })}
               </div>
 
-              {/* Live Preview Strip */}
               {showLivePreview && (
                 <div className="admin-preview-shell">
                   <div className="admin-preview-label">
@@ -1761,7 +999,6 @@ function AdminDashboard({
                 </div>
               )}
 
-              {/* Plan Cards */}
               <div className="admin-plan-grid">
                 {activeCampaign.plans.map((plan, index) => (
                   <PlanEditorCard
@@ -1780,7 +1017,6 @@ function AdminDashboard({
                 ))}
               </div>
 
-              {/* Add Plan & Optional Alert */}
               <div className="admin-packages-footer">
                 <button
                   type="button"
@@ -1832,7 +1068,6 @@ function AdminDashboard({
                 </span>
               </div>
 
-              {/* Live Banner Preview */}
               {draft.exclusiveBanner.enabled && (
                 <div className="admin-preview-shell">
                   <div className="admin-preview-label">
@@ -2269,116 +1504,6 @@ function AdminDashboard({
               </div>
             </section>
           )}
-
-          {/* SECTION 4: CLOUD SYNC, BACKUP & SUPABASE ITEMS */}
-          {activeSection === "cloud" && (
-            <section className="admin-section">
-              <div className="admin-section-heading">
-                <div>
-                  <span className="admin-kicker">CLOUD SYNC & BACKUP</span>
-                  <h2>المزامنة السحابية والنسخ الاحتياطي</h2>
-                  <p>
-                    تصدير واستيراد نسخة من إعدادات الموقع، مزامنة الإعدادات مع
-                    Supabase، وإدارة جدول الباقات المباشر.
-                  </p>
-                </div>
-                <span className="admin-section-icon">
-                  <Database size={22} />
-                </span>
-              </div>
-
-              <div className="admin-settings-grid">
-                <div className="admin-settings-card">
-                  <div className="admin-card-heading">
-                    <div>
-                      <span className="admin-card-index">01</span>
-                      <h3>تفعيل المزامنة السحابية للجميع</h3>
-                    </div>
-                  </div>
-                  <p className="admin-card-copy">
-                    عند تفعيل جدول <code>site_settings</code> في Supabase، أي
-                    تعديل تحفظه في هذه اللوحة يظهر لجميع زوار الموقع على
-                    الإنترنت مباشرة.
-                  </p>
-                  <div className="admin-cloud-actions">
-                    <button
-                      type="button"
-                      className="admin-primary-button"
-                      onClick={handleSaveAndPublish}
-                      disabled={saving}
-                    >
-                      <Cloud size={15} />
-                      {saving ? "جاري المزامنة..." : "مزامنة وحفظ الآن"}
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-secondary-button"
-                      onClick={copySqlSnippet}
-                    >
-                      <Copy size={15} />
-                      نسخ كود SQL
-                    </button>
-                  </div>
-                </div>
-
-                <div className="admin-settings-card">
-                  <div className="admin-card-heading">
-                    <div>
-                      <span className="admin-card-index">02</span>
-                      <h3>النسخ الاحتياطي والاستعادة</h3>
-                    </div>
-                  </div>
-                  <p className="admin-card-copy">
-                    احفظ نسخة احتياطية من الأسعار والإعدادات بصيغة JSON أو
-                    استعد الإعدادات الافتراضية للموقع.
-                  </p>
-                  <div className="admin-cloud-actions">
-                    <button
-                      type="button"
-                      className="admin-secondary-button"
-                      onClick={handleExportConfig}
-                    >
-                      <Download size={15} />
-                      تصدير JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-secondary-button"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Upload size={15} />
-                      استيراد JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="admin-danger-button"
-                      onClick={() => setConfirmResetOpen(true)}
-                    >
-                      <RotateCcw size={14} />
-                      استعادة الافتراضي
-                    </button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="application/json"
-                      hidden
-                      onChange={handleImportConfig}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="admin-settings-card" style={{ marginTop: "18px" }}>
-                <div className="admin-card-heading">
-                  <div>
-                    <span className="admin-card-index">03</span>
-                    <h3>جدول الباقات المباشر (Supabase `items`)</h3>
-                  </div>
-                </div>
-                <SupabaseItemsManager setNotice={setNotice} />
-              </div>
-            </section>
-          )}
         </main>
       </div>
 
@@ -2477,64 +1602,35 @@ function AdminDashboard({
 }
 
 // ============================================================================
-// 5. Root Export
+// 4. Root Export
 // ============================================================================
 export default function AdminApp() {
-  const [user, setUser] = useState<User | null>(null);
-  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [adminPin, setAdminPin] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    if (window.sessionStorage.getItem(ADMIN_SESSION_KEY) !== "1") return null;
+    return window.sessionStorage.getItem(ADMIN_PIN_SESSION_KEY) || ADMIN_PIN;
+  });
 
   useEffect(() => {
     document.documentElement.lang = "ar";
     document.documentElement.dir = "rtl";
-
-    if (!isSupabaseConfigured()) {
-      setCheckingAuth(false);
-      return undefined;
-    }
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      setCheckingAuth(false);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    return () => {
-      subscription.unsubscribe();
-    };
   }, []);
 
-  const handleSignOut = async () => {
-    try {
-      await supabase.auth.signOut();
-    } catch (err) {
-      console.error("Signout error:", err);
-    }
-    setUser(null);
+  const handleUnlock = (verifiedPin: string) => {
+    window.sessionStorage.setItem(ADMIN_SESSION_KEY, "1");
+    window.sessionStorage.setItem(ADMIN_PIN_SESSION_KEY, verifiedPin);
+    setAdminPin(verifiedPin);
   };
 
-  if (checkingAuth) {
-    return (
-      <main className="admin-lock-screen" dir="rtl">
-        <div className="admin-lock-mark">
-          <RefreshCw size={26} className="admin-spin" />
-        </div>
-        <p style={{ color: "#94a3b8", marginTop: "14px", fontSize: "13px" }}>
-          جاري التحقق من جلسة الإدارة...
-        </p>
-      </main>
-    );
-  }
+  const handleLock = () => {
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    window.sessionStorage.removeItem(ADMIN_PIN_SESSION_KEY);
+    setAdminPin(null);
+  };
 
-  return user ? (
-    <AdminDashboard user={user} onSignOut={handleSignOut} />
+  return adminPin !== null ? (
+    <AdminDashboard adminPin={adminPin} onLock={handleLock} />
   ) : (
-    <SupabaseAuthLock
-      onAuthenticated={(authenticatedUser) => setUser(authenticatedUser)}
-    />
+    <PinLock onUnlock={handleUnlock} />
   );
 }

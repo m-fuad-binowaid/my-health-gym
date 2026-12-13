@@ -1,5 +1,3 @@
-import { isSupabaseConfigured, supabase } from "./lib/supabase";
-
 export type PricingTab = "shifa" | "mansouraSaadah";
 
 export type ConfigBranch = {
@@ -360,43 +358,82 @@ export function resetSiteConfig() {
   return defaults;
 }
 
-export async function fetchRemoteSiteConfig(): Promise<SiteConfig | null> {
-  if (!isSupabaseConfigured()) return null;
+const SITE_CONFIG_ENDPOINT = "/api/site-config";
+
+export async function fetchKvSiteConfig(): Promise<{
+  configured: boolean;
+  config: SiteConfig | null;
+}> {
+  if (typeof window === "undefined") {
+    return { configured: false, config: null };
+  }
   try {
-    const { data, error } = await supabase
-      .from("site_settings")
-      .select("config")
-      .eq("id", "main")
-      .maybeSingle();
-    if (error || !data?.config) return null;
-    return normalizeConfig(data.config);
+    const res = await fetch(SITE_CONFIG_ENDPOINT, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!res.ok || !contentType.includes("application/json")) {
+      return { configured: false, config: null };
+    }
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      configured?: boolean;
+      config?: unknown;
+    };
+    return {
+      configured: Boolean(payload.configured),
+      config: payload.config ? normalizeConfig(payload.config) : null,
+    };
   } catch {
-    return null;
+    return { configured: false, config: null };
   }
 }
 
-export async function syncSiteConfigToSupabase(
-  config: SiteConfig,
-): Promise<{ synced: boolean; reason?: string }> {
-  if (!isSupabaseConfigured()) {
-    return { synced: false, reason: "not_configured" };
+export async function verifyAdminPinOnServer(
+  pin: string,
+): Promise<{ available: boolean; valid: boolean }> {
+  try {
+    const res = await fetch(SITE_CONFIG_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin }),
+    });
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+      return { available: false, valid: false };
+    }
+    return { available: true, valid: res.ok };
+  } catch {
+    return { available: false, valid: false };
   }
+}
+
+export async function saveKvSiteConfig(
+  config: SiteConfig,
+  pin: string,
+): Promise<{ saved: boolean; reason?: string }> {
   const normalized = normalizeConfig(config);
   try {
-    const { error } = await supabase
-      .from("site_settings")
-      .upsert(
-        { id: "main", config: normalized },
-        { onConflict: "id" },
-      );
-    if (error) {
-      return { synced: false, reason: error.message };
+    const res = await fetch(SITE_CONFIG_ENDPOINT, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "x-admin-pin": pin,
+      },
+      body: JSON.stringify({ config: normalized }),
+    });
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+      return { saved: false, reason: "ENDPOINT_UNAVAILABLE" };
     }
-    return { synced: true };
-  } catch (err) {
-    return {
-      synced: false,
-      reason: err instanceof Error ? err.message : "unknown_error",
-    };
+    const payload = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok || !payload.ok) {
+      return { saved: false, reason: payload.error ?? `HTTP_${res.status}` };
+    }
+    return { saved: true };
+  } catch {
+    return { saved: false, reason: "NETWORK_ERROR" };
   }
 }

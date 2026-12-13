@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpLeft,
@@ -31,14 +31,12 @@ import weightsImage from "@assets/IMG_8997_1788483814732.jpeg";
 import groupImage from "@assets/IMG_8998_1788483814732.jpeg";
 import logoImage from "@assets/my-health-logo.png";
 import {
-  fetchRemoteSiteConfig,
+  fetchKvSiteConfig,
   loadSiteConfig,
   saveSiteConfig,
   SITE_CONFIG_UPDATED_EVENT,
   type SiteConfig,
 } from "./siteConfig";
-import { useSupabaseItems } from "./hooks/useSupabaseItems";
-import { isSupabaseConfigured } from "./lib/supabase";
 
 type Branch = {
   id: string;
@@ -211,45 +209,7 @@ function App() {
       ? `فرع الشفاء (واتساب: ${branches.find((branch) => branch.id === "shifa")?.whatsappPhone ?? activeCampaign.whatsappPhone})`
       : `فرع المنصورة (${branches.find((branch) => branch.id === "mansoura")?.whatsappPhone ?? "—"}) | فرع السعادة (${branches.find((branch) => branch.id === "saadah")?.whatsappPhone ?? "—"})`;
 
-  // Fetch dynamic packages from Supabase
-  const { items: supabaseItems, loading: itemsLoading, isLive: isSupabaseLive } = useSupabaseItems();
-
-  const dynamicPlans: Plan[] = useMemo(() => {
-    if (!isSupabaseLive || supabaseItems.length === 0) {
-      return activeCampaign.plans;
-    }
-
-    const matchingItems = supabaseItems.filter(
-      (item) =>
-        item.category.toLowerCase() === pricingTab.toLowerCase() ||
-        item.category.toLowerCase() === "general" ||
-        item.category.toLowerCase() === "all"
-    );
-
-    if (matchingItems.length === 0) {
-      return activeCampaign.plans;
-    }
-
-    return matchingItems.map((item, index) => {
-      const fallbackPlan = activeCampaign.plans[index] || activeCampaign.plans[0];
-      return {
-        name: item.title,
-        eyebrow: fallbackPlan?.eyebrow || "باقة معتمدة",
-        price: String(item.price),
-        period: fallbackPlan?.period || "عضوية شاملة",
-        benefits: fallbackPlan?.benefits || [
-          "دخول النادي والمرافق",
-          "المسابح الأولمبية",
-          "شامل جميع الأجهزة",
-        ],
-        featured: fallbackPlan?.featured ?? (index === 1),
-        badge:
-          fallbackPlan?.badge ??
-          (index === 1 ? "الأكثر طلباً" : index === 2 ? "القيمة الأفضل" : undefined),
-        image: item.image || undefined,
-      };
-    });
-  }, [isSupabaseLive, supabaseItems, pricingTab, activeCampaign.plans]);
+  const dynamicPlans: Plan[] = activeCampaign.plans;
 
   const featuredCampaignPlan =
     dynamicPlans.find((plan) => plan.featured) ??
@@ -264,10 +224,10 @@ function App() {
     window.addEventListener(SITE_CONFIG_UPDATED_EVENT, refreshConfig);
 
     let cancelled = false;
-    fetchRemoteSiteConfig().then((remoteConfig) => {
-      if (!cancelled && remoteConfig) {
-        setSiteConfig(remoteConfig);
-        saveSiteConfig(remoteConfig);
+    fetchKvSiteConfig().then(({ config }) => {
+      if (!cancelled && config) {
+        setSiteConfig(config);
+        saveSiteConfig(config);
       }
     });
 
@@ -759,12 +719,6 @@ function App() {
                 <span>{siteConfig.pricingSection.accent}</span>
               </h2>
               <p>{siteConfig.pricingSection.subheadline}</p>
-              {isSupabaseLive && (
-                <div className="live-db-pill">
-                  <span className="live-db-dot" />
-                  مزامنة سحابية مباشرة عبر Supabase ⚡
-                </div>
-              )}
             </div>
 
             <div
@@ -810,14 +764,7 @@ function App() {
               role="tabpanel"
               aria-label={`باقات ${activeCampaign.label}`}
             >
-              {itemsLoading && isSupabaseConfigured() ? (
-                <>
-                  <div className="skeleton-card" />
-                  <div className="skeleton-card" />
-                  <div className="skeleton-card" />
-                </>
-              ) : (
-                dynamicPlans.map((plan, index) => (
+              {dynamicPlans.map((plan, index) => (
                   <article
                     key={`${pricingTab}-${plan.name}-${index}`}
                     className={`plan-card campaign-plan-card ${plan.featured ? "featured" : ""}`}
@@ -860,8 +807,7 @@ function App() {
                       <MessageCircle size={17} />
                     </button>
                   </article>
-                ))
-              )}
+              ))}
             </div>
 
             {activeCampaign.alert && (

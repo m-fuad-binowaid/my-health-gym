@@ -35,8 +35,6 @@ jobs:
           NODE_ENV: production
           CF_PAGES: "1"
           BASE_PATH: /
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://jxymyezzkspdbcmstkhp.supabase.co' }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp4eW15ZXp6a3NwZGJjbXN0a2hwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0MTkyNTQsImV4cCI6MjEwNDk5NTI1NH0.j5mW5i1tIZCL-UCNnC_B6mhmkznKd7hknEESrnDlP84' }}
 
       - name: Publish to Cloudflare Pages (Legacy Pages Workflow)
         uses: cloudflare/wrangler-action@v4
